@@ -280,9 +280,7 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 			}
 		}
 		
-		// Do actual encounter creation/updating. This must go through the transactional service method, so that the
-		// encounter, the other changes and the post-submission actions are saved or rolled back together (HTML-899).
-		// This controller is not a Spring bean, so an @Transactional annotation on it has no effect.
+		// Do actual encounter creation/updating
 		try {
 			HtmlFormEntryUtil.getService().applyActions(fes);
 		}
