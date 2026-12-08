@@ -210,17 +210,25 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 	        @SpringBean("featureToggles") FeatureToggleProperties featureToggles, UiUtils ui, HttpServletRequest request)
 	        throws Exception {
 		
-		// TODO formModifiedTimestamp and encounterModifiedTimestamp
-		
 		boolean editMode = encounter != null;
-		
+
 		FormEntrySession fes;
 		if (encounter != null) {
 			fes = new FormEntrySession(patient, encounter, FormEntryContext.Mode.EDIT, hf, request.getSession());
 		} else {
 			fes = new FormEntrySession(patient, hf, FormEntryContext.Mode.ENTER, request.getSession());
 		}
-		
+
+		// Reject an edit whose encounter has changed since the form was opened (for example a second submit
+		// from the same page). Widget ids can differ once obs exist, so stale values would be read into the
+		// wrong fields. See UHM-3407.
+		if (editMode && encounterModifiedSinceFormOpened(request.getParameter("encounterModifiedTimestamp"), fes)) {
+			List<FormSubmissionError> errors = new ArrayList<>();
+			errors.add(new FormSubmissionError("general-form-error", ui
+			        .message("htmlformentry.error.encounterModifiedBeforeSubmission")));
+			return returnHelper(errors, fes, null);
+		}
+
 		VisitDomainWrapper visitDomainWrapper = getVisitDomainWrapper(visit, encounter, adtService);
 		setupVelocityContext(fes, visitDomainWrapper, ui, sessionContext, featureToggles);
 		setupFormEntrySession(fes, visitDomainWrapper, null, ui, sessionContext, returnUrl);
@@ -396,6 +404,18 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 			}
 		}
 		return HtmlFormEntryUiConstants.DEFAULT_SESSION_EXPIRY_WARNING_SECONDS;
+	}
+	
+	private boolean encounterModifiedSinceFormOpened(String submittedTimestamp, FormEntrySession fes) {
+		if (StringUtils.isBlank(submittedTimestamp)) {
+			return false;
+		}
+		try {
+			return Long.parseLong(submittedTimestamp.trim()) != fes.getEncounterModifiedTimestamp();
+		}
+		catch (NumberFormatException e) {
+			return false;
+		}
 	}
 	
 	private VisitDomainWrapper getVisitDomainWrapper(Visit visit, Encounter encounter, AdtService adtService) {
