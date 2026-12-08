@@ -52,6 +52,9 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.MessageSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
+import org.hibernate.SessionFactory;
+import org.springframework.transaction.support.ResourceHolderSupport;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.openmrs.GlobalProperty;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.htmlformentryui.HtmlFormEntryUiConstants;
@@ -113,6 +116,10 @@ public class EnterHtmlFormFragmentControllerComponentTest extends BaseModuleWebC
 	@Autowired
 	FeatureToggleProperties featureToggles;
 	
+	@Qualifier("sessionFactory")
+	@Autowired
+	SessionFactory sessionFactory;
+	
 	@Qualifier("messageSource")
 	@Autowired
 	MessageSource messageSource;
@@ -128,6 +135,12 @@ public class EnterHtmlFormFragmentControllerComponentTest extends BaseModuleWebC
 	public static final String FEATURE_TOGGLE_TEST_FORM_DEFINITION = "<htmlform formUuid=\"form-uuid\" formName=\"Form Name\" formVersion=\"1.0\" formEncounterType=\"61ae96f4-6afe-4351-b6f8-cd4fc383cce1\"> <includeIf velocityTest=\"$featureToggles.isFeatureEnabled('someFeatureToggle')\"> featureToggledOn </includeIf>"
 	        + "<encounterDate/> <encounterLocation/> <encounterProvider/></htmlform>";
 	
+	public static final String FAILING_FORM_DEFINITION = "<htmlform formUuid=\"failing-form-uuid\" formName=\"Failing Form\" formVersion=\"1.0\" formEncounterType=\"61ae96f4-6afe-4351-b6f8-cd4fc383cce1\">"
+	        + "<postSubmissionAction class=\""
+	        + FailingFormSubmissionAction.class.getName()
+	        + "\"/>"
+	        + "Weight:<obs id=\"weight\" conceptId=\"5089\"/> <encounterDate /> <encounterLocation/> <encounterProvider/></htmlform>";
+	
 	private EnterHtmlFormFragmentController controller;
 	
 	@Before
@@ -136,6 +149,7 @@ public class EnterHtmlFormFragmentControllerComponentTest extends BaseModuleWebC
 		executeDataSet("enterHtmlFormFragmentControllerTestDataset.xml");
 		resourceFactory = mock(ResourceFactory.class);
 		when(resourceFactory.getResourceAsString("emr", "htmlforms/vitals.xml")).thenReturn(FORM_DEFINITION);
+		when(resourceFactory.getResourceAsString("emr", "htmlforms/failing.xml")).thenReturn(FAILING_FORM_DEFINITION);
 		
 		sessionContext = mock(UiSessionContext.class);
 		when(sessionContext.getSessionLocation()).thenReturn(locationService.getLocation(2));
@@ -210,6 +224,50 @@ public class EnterHtmlFormFragmentControllerComponentTest extends BaseModuleWebC
 		assertThat(weightObs.getConcept().getId(), Matchers.is(5089));
 		assertThat(weightObs.getValueNumeric(), Matchers.is(Double.valueOf(70d)));
 		assertNotNull(created.getVisit());
+	}
+	
+	/**
+	 * HTML-899: a post-submission action that fails runs after the encounter and its obs were
+	 * saved. The whole submission must be one transaction, so that failure rolls back the encounter
+	 * too, and the error is still returned. This test runs inside the test's own transaction, so it
+	 * checks that the failure marks that transaction for rollback (without the fix, the encounter
+	 * is saved by its own service call and nothing is rolled back).
+	 */
+	@Test
+	public void testSubmittingWhenAPostSubmissionActionFailsShouldRollBackTheWholeSubmission() throws Exception {
+		FragmentModel model = new FragmentModel();
+		Patient patient = patientService.getPatient(6); // patient with a visit
+		String resourcePath = "emr:htmlforms/failing.xml";
+		FragmentConfiguration config = new FragmentConfiguration();
+		config.put("patient", patient);
+		config.put("definitionUiResource", resourcePath);
+		controller.controller(config, sessionContext, ui, htmlFormEntryService, adtService, formService, resourceFactory,
+		    featureToggles, patient, null, null, null, null, resourcePath, null, null, null, null, null, true, model, null);
+		HtmlForm hf = htmlFormEntryService.getHtmlFormByForm(formService.getFormByUuid("failing-form-uuid"));
+		
+		Provider provider = new Provider();
+		provider.setPerson(personService.getPerson(502));
+		providerService.saveProvider(provider);
+		
+		Visit visit = visitService.getVisit(4);
+		visit.setStartDatetime(new DateTime(2012, 12, 15, 0, 0, 0, 0).toDate());
+		visit.setStopDatetime(new DateTime(2012, 12, 18, 0, 0, 0, 0).toDate());
+		
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addParameter("w2", "70"); // weight in kg
+		request.addParameter("w3", "2012-12-17"); // date
+		request.addParameter("w5", "2"); // location = Xanadu
+		request.addParameter("w7", "502"); // provider = Hippocrates
+		
+		SimpleObject result = controller.submit(sessionContext, patient, hf, null, visit, null, null, adtService,
+		    featureToggles, ui, request);
+		
+		assertThat((Boolean) result.get("success"), Matchers.is(Boolean.FALSE));
+		assertThat(result.get("errors").toString(), Matchers.containsString(FailingFormSubmissionAction.MESSAGE));
+		// the Hibernate transaction manager records a participating transaction's rollback on the session holder
+		ResourceHolderSupport sessionHolder = (ResourceHolderSupport) TransactionSynchronizationManager
+		        .getResource(sessionFactory);
+		assertThat("the failed submission is rolled back", sessionHolder.isRollbackOnly(), Matchers.is(Boolean.TRUE));
 	}
 	
 	@Test

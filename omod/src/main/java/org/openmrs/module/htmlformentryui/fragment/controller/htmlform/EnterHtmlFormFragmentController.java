@@ -49,7 +49,6 @@ import org.openmrs.ui.framework.annotation.SpringBean;
 import org.openmrs.ui.framework.fragment.FragmentConfiguration;
 import org.openmrs.ui.framework.fragment.FragmentModel;
 import org.openmrs.ui.framework.resource.ResourceFactory;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.annotation.RequestParam;
 
@@ -199,7 +198,6 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 	 * @return
 	 * @throws Exception
 	 */
-	@Transactional
 	public SimpleObject submit(UiSessionContext sessionContext, @RequestParam("personId") Patient patient,
 	        @RequestParam("htmlFormId") HtmlForm hf,
 	        @RequestParam(value = "encounterId", required = false) Encounter encounter,
@@ -282,9 +280,11 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 			}
 		}
 		
-		// Do actual encounter creation/updating
+		// Do actual encounter creation/updating. This must go through the transactional service method, so that the
+		// encounter, the other changes and the post-submission actions are saved or rolled back together (HTML-899).
+		// This controller is not a Spring bean, so an @Transactional annotation on it has no effect.
 		try {
-			fes.applyActions();
+			HtmlFormEntryUtil.getService().applyActions(fes);
 		}
 		catch (Exception e) {
 			validationErrors.addAll(convertToFormSubmissionErrors(e, ui));
