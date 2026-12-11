@@ -208,8 +208,6 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 	        @SpringBean("featureToggles") FeatureToggleProperties featureToggles, UiUtils ui, HttpServletRequest request)
 	        throws Exception {
 		
-		// TODO formModifiedTimestamp and encounterModifiedTimestamp
-		
 		boolean editMode = encounter != null;
 		
 		FormEntrySession fes;
@@ -217,6 +215,15 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 			fes = new FormEntrySession(patient, encounter, FormEntryContext.Mode.EDIT, hf, request.getSession());
 		} else {
 			fes = new FormEntrySession(patient, hf, FormEntryContext.Mode.ENTER, request.getSession());
+		}
+		
+		// Refuse an edit if the encounter was saved after this form was opened (e.g. from another tab). Widget ids
+		// can depend on the encounter's data, so values from the old page could be saved to the wrong questions.
+		if (editMode && encounterModifiedSinceFormOpened(request.getParameter("encounterModifiedTimestamp"), fes)) {
+			List<FormSubmissionError> errors = new ArrayList<>();
+			errors.add(new FormSubmissionError("general-form-error", ui
+			        .message("htmlformentryui.encounterModifiedSinceFormOpened")));
+			return returnHelper(errors, fes, null);
 		}
 		
 		VisitDomainWrapper visitDomainWrapper = getVisitDomainWrapper(visit, encounter, adtService);
@@ -394,6 +401,18 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 			}
 		}
 		return HtmlFormEntryUiConstants.DEFAULT_SESSION_EXPIRY_WARNING_SECONDS;
+	}
+	
+	private boolean encounterModifiedSinceFormOpened(String submittedTimestamp, FormEntrySession fes) {
+		if (StringUtils.isBlank(submittedTimestamp)) {
+			return false;
+		}
+		try {
+			return Long.parseLong(submittedTimestamp.trim()) != fes.getEncounterModifiedTimestamp();
+		}
+		catch (NumberFormatException e) {
+			return false;
+		}
 	}
 	
 	private VisitDomainWrapper getVisitDomainWrapper(Visit visit, Encounter encounter, AdtService adtService) {
