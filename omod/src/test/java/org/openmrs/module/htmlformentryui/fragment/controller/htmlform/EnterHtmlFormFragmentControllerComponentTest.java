@@ -62,6 +62,7 @@ import uk.co.it.modular.hamcrest.date.DateMatchers;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.is;
@@ -268,6 +269,49 @@ public class EnterHtmlFormFragmentControllerComponentTest extends BaseModuleWebC
 		ResourceHolderSupport sessionHolder = (ResourceHolderSupport) TransactionSynchronizationManager
 		        .getResource(sessionFactory);
 		assertThat("the failed submission is rolled back", sessionHolder.isRollbackOnly(), Matchers.is(Boolean.TRUE));
+	}
+	
+	@Test
+	public void testEditSubmissionShouldBeRejectedIfEncounterChangedSinceFormWasOpened() throws Exception {
+		testSubmittingHtmlFormDefinedInUiResource();
+		HtmlForm hf = htmlFormEntryService.getHtmlFormByForm(formService.getFormByUuid("form-uuid"));
+		Patient patient = patientService.getPatient(6);
+		Encounter encounter = encounterService.getEncountersByPatient(patient).get(0);
+		long openedAt = FormEntrySession.getEncounterModifiedDate(encounter) - 1000; // page loaded before the last save
+		
+		SimpleObject result = controller.submit(sessionContext, patient, hf, encounter, encounter.getVisit(), null, null,
+		    adtService, featureToggles, ui, editRequest("80", openedAt));
+		
+		assertThat((Boolean) result.get("success"), is(Boolean.FALSE));
+		assertThat(((Map<?, ?>) result.get("errors")).containsKey("general-form-error"), is(true));
+		assertThat(encounter.getAllObs().size(), is(1));
+		assertThat(encounter.getAllObs().iterator().next().getValueNumeric(), is(70d));
+	}
+	
+	@Test
+	public void testEditSubmissionShouldBeSavedIfEncounterUnchangedSinceFormWasOpened() throws Exception {
+		testSubmittingHtmlFormDefinedInUiResource();
+		HtmlForm hf = htmlFormEntryService.getHtmlFormByForm(formService.getFormByUuid("form-uuid"));
+		Patient patient = patientService.getPatient(6);
+		Encounter encounter = encounterService.getEncountersByPatient(patient).get(0);
+		long openedAt = FormEntrySession.getEncounterModifiedDate(encounter);
+		
+		SimpleObject result = controller.submit(sessionContext, patient, hf, encounter, encounter.getVisit(), null, null,
+		    adtService, featureToggles, ui, editRequest("80", openedAt));
+		
+		assertThat((Boolean) result.get("success"), is(Boolean.TRUE));
+		assertThat(encounter.getAllObs().size(), is(1));
+		assertThat(encounter.getAllObs().iterator().next().getValueNumeric(), is(80d));
+	}
+	
+	private MockHttpServletRequest editRequest(String weight, long encounterModifiedTimestamp) {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addParameter("w2", weight); // weight in kg
+		request.addParameter("w3", "2012-12-17"); // date
+		request.addParameter("w5", "2"); // location = Xanadu
+		request.addParameter("w7", "502"); // provider = Hippocrates
+		request.addParameter("encounterModifiedTimestamp", String.valueOf(encounterModifiedTimestamp));
+		return request;
 	}
 	
 	@Test
