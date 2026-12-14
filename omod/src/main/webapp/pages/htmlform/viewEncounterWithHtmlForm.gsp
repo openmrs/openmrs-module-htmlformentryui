@@ -12,13 +12,16 @@
 <script type="text/javascript">
     window.viewHtmlForm = {
         encounterId: ${ encounter.id },
-        deleteSuccessMessage: "${ ui.encodeJavaScript(ui.message("htmlformentryui.deleteHtmlForm.successMessage")) }",
-        deleteErrorMessage: "${ ui.encodeJavaScript(ui.message("htmlformentryui.deleteHtmlForm.errorMessage")) }",
         returnUrl: "${ ui.encodeJavaScript(returnUrl) }",
         htmlFormId: ${htmlForm.id},
         datetimeFormat:"${ui.getJSDatetimeFormat()}",
         dateFormat:"${ui.getJSDateFormat()}",
         locale:"${ui.getLocale()}"
+    };
+
+    window.viewHtmlFormMessages = {
+        deleteSuccessMessage: "${ ui.encodeJavaScript(ui.message("htmlformentryui.deleteHtmlForm.successMessage")) }",
+        deleteErrorMessage: "${ ui.encodeJavaScript(ui.message("htmlformentryui.deleteHtmlForm.errorMessage")) }"
     };
 
     var breadcrumbs = [
