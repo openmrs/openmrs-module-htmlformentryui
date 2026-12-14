@@ -5,9 +5,15 @@ $(function() {
             confirm: function() {
                 $.post('/' + OPENMRS_CONTEXT_PATH + '/module/htmlformentry/deleteEncounter.form', window.viewHtmlForm,
                 function() {
-                    location.href = window.viewHtmlForm.returnUrl;
+                    dialog.close();
+                    emr.successAlert(window.viewHtmlFormMessages.deleteSuccessMessage, {
+                        close: function() {
+                            location.href = window.viewHtmlForm.returnUrl;
+                        }
+                    });
+                }).fail(function() {
+                    emr.errorMessage(window.viewHtmlFormMessages.deleteErrorMessage);
                 });
-                emr.successMessage("Form data has been succesfully deleted");
                 console.log("yes");              
             },
             cancel: function() {
