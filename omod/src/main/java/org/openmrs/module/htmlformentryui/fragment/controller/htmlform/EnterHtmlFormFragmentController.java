@@ -31,7 +31,6 @@ import org.openmrs.module.appui.UiSessionContext;
 import org.openmrs.module.emrapi.adt.AdtService;
 import org.openmrs.module.emrapi.adt.exception.EncounterDateAfterVisitStopDateException;
 import org.openmrs.module.emrapi.adt.exception.EncounterDateBeforeVisitStartDateException;
-import org.openmrs.module.emrapi.encounter.EncounterDomainWrapper;
 import org.openmrs.module.emrapi.visit.VisitDomainWrapper;
 import org.openmrs.module.htmlformentry.FormEntryContext;
 import org.openmrs.module.htmlformentry.FormEntrySession;
@@ -40,6 +39,7 @@ import org.openmrs.module.htmlformentry.HtmlForm;
 import org.openmrs.module.htmlformentry.HtmlFormEntryService;
 import org.openmrs.module.htmlformentry.HtmlFormEntryUtil;
 import org.openmrs.module.htmlformentryui.HtmlFormEntryUiConstants;
+import org.openmrs.module.htmlformentryui.HtmlFormEntryUiService;
 import org.openmrs.module.htmlformentryui.HtmlFormUtil;
 import org.openmrs.module.uicommons.UiCommonsConstants;
 import org.openmrs.ui.framework.SimpleObject;
@@ -262,34 +262,20 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 		Encounter formEncounter = fes.getContext().getMode() == FormEntryContext.Mode.ENTER ? fes.getSubmissionActions()
 		        .getEncountersToCreate().get(0) : encounter;
 		
-		// create a visit if necessary (note that this currently only works in real-time mode)
-		if (createVisit != null && (createVisit) && visit == null) {
-			visit = adtService.ensureActiveVisit(patient, sessionContext.getSessionLocation());
-			fes.getContext().setVisit(visit);
-		}
-		
-		// attach to the visit if it exists and not already attached
-		if (visit != null && (encounter == null || encounter.getVisit() == null)) {
-			try {
-				new EncounterDomainWrapper(formEncounter).attachToVisit(visit);
-			}
-			catch (EncounterDateBeforeVisitStartDateException e) {
-				validationErrors.add(new FormSubmissionError("general-form-error", ui
-				        .message("htmlformentryui.datetimeAfterVisitDate")));
-			}
-			catch (EncounterDateAfterVisitStopDateException e) {
-				validationErrors.add(new FormSubmissionError("general-form-error", ui
-				        .message("htmlformentryui.datetimeBeforeVisitDate")));
-			}
-			
-			if (validationErrors.size() > 0) {
-				return returnHelper(validationErrors, fes, null);
-			}
-		}
-		
-		// Do actual encounter creation/updating
+		// Create a visit if requested, attach the encounter, and apply actions in a single transaction
 		try {
-			HtmlFormEntryUtil.getService().applyActions(fes);
+			Context.getService(HtmlFormEntryUiService.class).submitForm(fes, patient, visit, createVisit, encounter,
+			    formEncounter, sessionContext.getSessionLocation(), adtService);
+		}
+		catch (EncounterDateBeforeVisitStartDateException e) {
+			validationErrors.add(new FormSubmissionError("general-form-error", ui
+			        .message("htmlformentryui.datetimeAfterVisitDate")));
+			return returnHelper(validationErrors, fes, null);
+		}
+		catch (EncounterDateAfterVisitStopDateException e) {
+			validationErrors.add(new FormSubmissionError("general-form-error", ui
+			        .message("htmlformentryui.datetimeBeforeVisitDate")));
+			return returnHelper(validationErrors, fes, null);
 		}
 		catch (Exception e) {
 			validationErrors.addAll(convertToFormSubmissionErrors(e, ui));
