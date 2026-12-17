@@ -23,6 +23,7 @@ import org.junit.Test;
 import org.openmrs.Encounter;
 import org.openmrs.Obs;
 import org.openmrs.Patient;
+import org.openmrs.Person;
 import org.openmrs.Provider;
 import org.openmrs.Visit;
 import org.openmrs.api.EncounterService;
@@ -36,9 +37,11 @@ import org.openmrs.module.appframework.feature.FeatureToggleProperties;
 import org.openmrs.module.appui.TestUiUtils;
 import org.openmrs.module.appui.UiSessionContext;
 import org.openmrs.module.emrapi.adt.AdtService;
+import org.openmrs.module.htmlformentry.BadFormDesignException;
 import org.openmrs.module.htmlformentry.FormEntrySession;
 import org.openmrs.module.htmlformentry.HtmlForm;
 import org.openmrs.module.htmlformentry.HtmlFormEntryService;
+import org.openmrs.module.htmlformentryui.HtmlFormEntryUiService;
 import org.openmrs.ui.framework.FormatterImpl;
 import org.openmrs.ui.framework.SimpleObject;
 import org.openmrs.ui.framework.UiUtils;
@@ -52,15 +55,24 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.MessageSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
+import org.hibernate.FlushMode;
+import org.hibernate.Session;
 import org.hibernate.SessionFactory;
+import org.springframework.orm.hibernate4.SessionHolder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.ResourceHolderSupport;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.openmrs.GlobalProperty;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.htmlformentryui.HtmlFormEntryUiConstants;
 import uk.co.it.modular.hamcrest.date.DateMatchers;
 
 import java.text.SimpleDateFormat;
+import java.util.Collections;
 import java.util.Date;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -124,6 +136,10 @@ public class EnterHtmlFormFragmentControllerComponentTest extends BaseModuleWebC
 	@Qualifier("messageSource")
 	@Autowired
 	MessageSource messageSource;
+	
+	@Qualifier("transactionManager")
+	@Autowired
+	PlatformTransactionManager transactionManager;
 	
 	ResourceFactory resourceFactory;
 	
@@ -511,6 +527,233 @@ public class EnterHtmlFormFragmentControllerComponentTest extends BaseModuleWebC
 		FragmentModel model = new FragmentModel();
 		controller.setupSessionExpiryModel(model, httpSession);
 		return model;
+	}
+	
+	/**
+	 * HTML-901: when createVisit=true and a post-submission action fails outside an outer
+	 * transaction, the newly created visit must be rolled back along with the encounter and obs.
+	 */
+	@Test
+	public void testSubmittingWithCreateVisitShouldRollBackVisitWhenPostSubmissionActionFails() throws Exception {
+		testCreateVisitFailureLeavesNoVisit("emr:htmlforms/failing.xml", "failing-form-uuid", new DateMidnight().toDate(),
+		    FailingFormSubmissionAction.MESSAGE);
+	}
+	
+	/**
+	 * HTML-901: when createVisit=true and attaching the encounter fails due to an encounter date
+	 * before the newly created visit's start date, the new visit must be rolled back and the
+	 * validation error returned.
+	 */
+	@Test
+	public void testSubmittingWithCreateVisitShouldRollBackVisitWhenAttachToVisitFails() throws Exception {
+		testCreateVisitFailureLeavesNoVisit("emr:htmlforms/vitals.xml", "form-uuid", new DateMidnight(2012, 1, 20).toDate(),
+		    "htmlformentryui.datetimeAfterVisitDate");
+	}
+	
+	/**
+	 * HTML-901: when createVisit=true outside an outer transaction and submission succeeds, a new
+	 * open visit is committed and attached to the encounter.
+	 */
+	@Test
+	public void testSubmittingWithCreateVisitShouldCreateVisitOutsideATransaction() throws Exception {
+		prepareFormInDb("emr:htmlforms/vitals.xml");
+		ensureHippocratesProvider();
+		Patient patient = patientService.getPatient(8);
+		int visitsBefore = visitService.getVisitsByPatient(patient).size();
+		int encountersBefore = encounterService.getEncountersByPatient(patient).size();
+		
+		final MockHttpServletRequest request = buildVitalsSubmitRequest(new DateMidnight().toDate());
+		
+		getConnection().commit();
+		try {
+			SimpleObject result = executeWithOpenSessionOutsideTransaction(new TransactionCallback<SimpleObject>() {
+				
+				@Override
+				public SimpleObject doInTransaction(TransactionStatus status) {
+					try {
+						Patient submitPatient = patientService.getPatient(8);
+						HtmlForm submitForm = htmlFormEntryService.getHtmlFormByForm(formService.getFormByUuid("form-uuid"));
+						when(sessionContext.getSessionLocation()).thenReturn(locationService.getLocation(2));
+						return controller.submit(sessionContext, submitPatient, submitForm, null, null, true, null,
+						    adtService, featureToggles, ui, request);
+					}
+					catch (Exception e) {
+						throw new RuntimeException(e);
+					}
+				}
+			});
+			
+			assertThat((Boolean) result.get("success"), is(Boolean.TRUE));
+			Context.clearSession();
+			Patient reloadedPatient = patientService.getPatient(8);
+			assertThat(visitService.getVisitsByPatient(reloadedPatient).size(), is(visitsBefore + 1));
+			assertThat(encounterService.getEncountersByPatient(reloadedPatient).size(), is(encountersBefore + 1));
+			assertNotNull(encounterService.getEncountersByPatient(reloadedPatient).get(encountersBefore).getVisit());
+		}
+		finally {
+			deleteAllData();
+		}
+	}
+	
+	/**
+	 * HTML-901: when createVisit=true and applyActions throws a checked exception (such as
+	 * BadFormDesignException), the newly created visit must be rolled back too.
+	 */
+	@Test
+	public void testSubmittingWithCreateVisitShouldRollBackVisitWhenApplyActionsThrowsCheckedException() throws Exception {
+		prepareFormInDb("emr:htmlforms/vitals.xml");
+		Patient patient = patientService.getPatient(8);
+		final int visitsBefore = visitService.getVisitsByPatient(patient).size();
+		final int encountersBefore = encounterService.getEncountersByPatient(patient).size();
+		
+		getConnection().commit();
+		try {
+			Exception thrown = executeWithOpenSessionOutsideTransaction(new TransactionCallback<Exception>() {
+				
+				@Override
+				public Exception doInTransaction(TransactionStatus status) {
+					try {
+						Patient submitPatient = patientService.getPatient(8);
+						HtmlForm submitForm = htmlFormEntryService.getHtmlFormByForm(formService.getFormByUuid("form-uuid"));
+						FormEntrySession session = new FormEntrySession(submitPatient, submitForm, new MockHttpSession());
+						session.prepareForSubmit();
+						Encounter encounter = new Encounter();
+						encounter.setPatient(submitPatient);
+						encounter.setEncounterDatetime(new Date());
+						encounter.setLocation(locationService.getLocation(2));
+						encounter.setEncounterType(encounterService.getEncounterType(1));
+						session.getSubmissionActions().setEncountersToCreate(Collections.singletonList(encounter));
+						session.getSubmissionActions().setPersonsToCreate(Collections.singletonList((Person) new Patient()));
+						Context.getService(HtmlFormEntryUiService.class).submitForm(session, submitPatient, null,
+						    Boolean.TRUE, null, encounter, locationService.getLocation(2), adtService);
+						return null;
+					}
+					catch (Exception e) {
+						return e;
+					}
+				}
+			});
+			
+			assertThat(thrown, Matchers.instanceOf(BadFormDesignException.class));
+			Context.clearSession();
+			Patient reloadedPatient = patientService.getPatient(8);
+			assertThat(visitService.getVisitsByPatient(reloadedPatient).size(), is(visitsBefore));
+			assertThat(encounterService.getEncountersByPatient(reloadedPatient).size(), is(encountersBefore));
+		}
+		finally {
+			deleteAllData();
+		}
+	}
+	
+	/**
+	 * HTML-901: when createVisit=false and no visit is passed, saving creates the encounter without
+	 * creating a visit.
+	 */
+	@Test
+	public void testSubmittingWithCreateVisitFalseShouldNotCreateVisit() throws Exception {
+		testDefiningAnHtmlFormInUiResource();
+		HtmlForm hf = htmlFormEntryService.getHtmlFormByForm(formService.getFormByUuid("form-uuid"));
+		ensureHippocratesProvider();
+		Patient patient = patientService.getPatient(8);
+		int visitsBefore = visitService.getVisitsByPatient(patient).size();
+		int encountersBefore = encounterService.getEncountersByPatient(patient).size();
+		
+		SimpleObject result = controller.submit(sessionContext, patient, hf, null, null, false, null, adtService,
+		    featureToggles, ui, buildVitalsSubmitRequest(new DateMidnight().toDate()));
+		assertThat((Boolean) result.get("success"), is(Boolean.TRUE));
+		assertThat(visitService.getVisitsByPatient(patient).size(), is(visitsBefore));
+		assertThat(encounterService.getEncountersByPatient(patient).size(), is(encountersBefore + 1));
+		assertNull(encounterService.getEncountersByPatient(patient).get(encountersBefore).getVisit());
+	}
+	
+	private void testCreateVisitFailureLeavesNoVisit(String resourcePath, final String formUuid, Date encounterDate,
+	        String expectedErrorSubstring) throws Exception {
+		prepareFormInDb(resourcePath);
+		ensureHippocratesProvider();
+		Patient patient = patientService.getPatient(8);
+		int visitsBefore = visitService.getVisitsByPatient(patient).size();
+		int encountersBefore = encounterService.getEncountersByPatient(patient).size();
+		
+		final MockHttpServletRequest request = buildVitalsSubmitRequest(encounterDate);
+		
+		getConnection().commit();
+		try {
+			SimpleObject result = executeWithOpenSessionOutsideTransaction(new TransactionCallback<SimpleObject>() {
+				
+				@Override
+				public SimpleObject doInTransaction(TransactionStatus status) {
+					try {
+						Patient submitPatient = patientService.getPatient(8);
+						HtmlForm submitForm = htmlFormEntryService.getHtmlFormByForm(formService.getFormByUuid(formUuid));
+						when(sessionContext.getSessionLocation()).thenReturn(locationService.getLocation(2));
+						return controller.submit(sessionContext, submitPatient, submitForm, null, null, true, null,
+						    adtService, featureToggles, ui, request);
+					}
+					catch (Exception e) {
+						throw new RuntimeException(e);
+					}
+				}
+			});
+			
+			assertThat((Boolean) result.get("success"), is(Boolean.FALSE));
+			assertThat(result.get("errors").toString(), Matchers.containsString(expectedErrorSubstring));
+			Context.clearSession();
+			Patient reloadedPatient = patientService.getPatient(8);
+			assertThat(visitService.getVisitsByPatient(reloadedPatient).size(), is(visitsBefore));
+			assertThat(encounterService.getEncountersByPatient(reloadedPatient).size(), is(encountersBefore));
+		}
+		finally {
+			deleteAllData();
+		}
+	}
+	
+	private void prepareFormInDb(String resourcePath) throws Exception {
+		FragmentModel model = new FragmentModel();
+		Patient patient = new Patient();
+		FragmentConfiguration config = new FragmentConfiguration();
+		config.put("patient", patient);
+		config.put("definitionUiResource", resourcePath);
+		controller.controller(config, sessionContext, ui, htmlFormEntryService, adtService, formService, resourceFactory,
+		    featureToggles, patient, null, null, null, null, resourcePath, null, null, null, null, null, true, model, null);
+	}
+	
+	private void ensureHippocratesProvider() {
+		Provider provider = new Provider();
+		provider.setPerson(personService.getPerson(502));
+		providerService.saveProvider(provider);
+	}
+	
+	private MockHttpServletRequest buildVitalsSubmitRequest(Date encounterDate) {
+		String dateString = new SimpleDateFormat("yyyy-MM-dd").format(encounterDate);
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addParameter("w2", "70");
+		request.addParameter("w3", dateString);
+		request.addParameter("w5", "2");
+		request.addParameter("w7", "502");
+		return request;
+	}
+	
+	private <T> T executeWithOpenSessionOutsideTransaction(final TransactionCallback<T> callback) {
+		TransactionTemplate outsideATransaction = new TransactionTemplate(transactionManager);
+		outsideATransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+		return outsideATransaction.execute(new TransactionCallback<T>() {
+			
+			@Override
+			public T doInTransaction(TransactionStatus status) {
+				Session hibernateSession = sessionFactory.openSession();
+				hibernateSession.setFlushMode(FlushMode.MANUAL);
+				TransactionSynchronizationManager.bindResource(sessionFactory, new SessionHolder(hibernateSession));
+				try {
+					return callback.doInTransaction(status);
+				}
+				finally {
+					TransactionSynchronizationManager.unbindResourceIfPossible(sessionFactory);
+					if (hibernateSession.isOpen()) {
+						hibernateSession.close();
+					}
+				}
+			}
+		});
 	}
 	
 	private void setSessionExpiryWarningGlobalProperty(String value) {

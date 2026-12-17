@@ -19,5 +19,24 @@
 
 	<!-- Add here beans related to the API context -->
 
+	<bean id="htmlFormEntryUiService" class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+		<property name="transactionManager" ref="transactionManager"/>
+		<property name="target" ref="htmlFormEntryUiServiceImpl"/>
+		<property name="preInterceptors" ref="serviceInterceptors"/>
+		<property name="transactionAttributeSource">
+			<bean class="org.springframework.transaction.annotation.AnnotationTransactionAttributeSource"/>
+		</property>
+	</bean>
+
+	<bean id="htmlFormEntryUiServiceImpl" class="org.openmrs.module.htmlformentryui.impl.HtmlFormEntryUiServiceImpl"/>
+
+	<bean parent="serviceContext">
+		<property name="moduleService">
+			<list>
+				<value>org.openmrs.module.htmlformentryui.HtmlFormEntryUiService</value>
+				<ref bean="htmlFormEntryUiService"/>
+			</list>
+		</property>
+	</bean>
 	
 </beans>
