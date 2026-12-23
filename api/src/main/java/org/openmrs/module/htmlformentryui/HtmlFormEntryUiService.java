@@ -19,7 +19,6 @@ import org.openmrs.Location;
 import org.openmrs.Patient;
 import org.openmrs.Visit;
 import org.openmrs.api.OpenmrsService;
-import org.openmrs.module.emrapi.adt.AdtService;
 import org.openmrs.module.emrapi.adt.exception.EncounterDateAfterVisitStopDateException;
 import org.openmrs.module.emrapi.adt.exception.EncounterDateBeforeVisitStartDateException;
 import org.openmrs.module.htmlformentry.BadFormDesignException;
@@ -43,7 +42,6 @@ public interface HtmlFormEntryUiService extends OpenmrsService {
 	 * @param encounter the existing encounter being edited, or {@code null} in enter mode
 	 * @param formEncounter the encounter created or updated by the form submission
 	 * @param visitLocation the location used when creating an active visit
-	 * @param adtService the ADT service used to ensure an active visit
 	 * @return the visit associated with the submission, or {@code null} if none
 	 * @throws EncounterDateBeforeVisitStartDateException if the encounter date is before the visit
 	 *             start date
@@ -53,8 +51,7 @@ public interface HtmlFormEntryUiService extends OpenmrsService {
 	 */
 	@Transactional(rollbackFor = Exception.class)
 	Visit submitForm(FormEntrySession session, Patient patient, Visit visit, Boolean createVisit, Encounter encounter,
-	        Encounter formEncounter, Location visitLocation, AdtService adtService)
-	        throws EncounterDateBeforeVisitStartDateException, EncounterDateAfterVisitStopDateException,
-	        BadFormDesignException;
+	        Encounter formEncounter, Location visitLocation) throws EncounterDateBeforeVisitStartDateException,
+	        EncounterDateAfterVisitStopDateException, BadFormDesignException;
 	
 }

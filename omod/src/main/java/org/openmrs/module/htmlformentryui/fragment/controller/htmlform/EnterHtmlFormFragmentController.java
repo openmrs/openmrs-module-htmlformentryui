@@ -265,7 +265,7 @@ public class EnterHtmlFormFragmentController extends BaseHtmlFormFragmentControl
 		// Create a visit if requested, attach the encounter, and apply actions in a single transaction
 		try {
 			Context.getService(HtmlFormEntryUiService.class).submitForm(fes, patient, visit, createVisit, encounter,
-			    formEncounter, sessionContext.getSessionLocation(), adtService);
+			    formEncounter, sessionContext.getSessionLocation());
 		}
 		catch (EncounterDateBeforeVisitStartDateException e) {
 			validationErrors.add(new FormSubmissionError("general-form-error", ui

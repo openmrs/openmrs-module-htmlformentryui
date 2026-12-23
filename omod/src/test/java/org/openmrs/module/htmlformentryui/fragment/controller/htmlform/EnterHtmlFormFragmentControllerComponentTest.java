@@ -625,7 +625,7 @@ public class EnterHtmlFormFragmentControllerComponentTest extends BaseModuleWebC
 						session.getSubmissionActions().setEncountersToCreate(Collections.singletonList(encounter));
 						session.getSubmissionActions().setPersonsToCreate(Collections.singletonList((Person) new Patient()));
 						Context.getService(HtmlFormEntryUiService.class).submitForm(session, submitPatient, null,
-						    Boolean.TRUE, null, encounter, locationService.getLocation(2), adtService);
+						    Boolean.TRUE, null, encounter, locationService.getLocation(2));
 						return null;
 					}
 					catch (Exception e) {

@@ -38,13 +38,12 @@ public class HtmlFormEntryUiServiceImpl extends BaseOpenmrsService implements Ht
 	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public Visit submitForm(FormEntrySession session, Patient patient, Visit visit, Boolean createVisit,
-	        Encounter encounter, Encounter formEncounter, Location visitLocation, AdtService adtService)
+	        Encounter encounter, Encounter formEncounter, Location visitLocation)
 	        throws EncounterDateBeforeVisitStartDateException, EncounterDateAfterVisitStopDateException,
 	        BadFormDesignException {
 		// Create a visit if necessary (note that this currently only works in real-time mode)
 		if (createVisit != null && createVisit && visit == null) {
-			AdtService resolvedAdtService = adtService != null ? adtService : Context.getService(AdtService.class);
-			visit = resolvedAdtService.ensureActiveVisit(patient, visitLocation);
+			visit = Context.getService(AdtService.class).ensureActiveVisit(patient, visitLocation);
 			session.getContext().setVisit(visit);
 		}
 		
