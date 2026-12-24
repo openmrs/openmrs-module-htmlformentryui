@@ -82,9 +82,17 @@ test('failure leaves the dialog closed and requires a reload before retrying', (
     assert.equal(page.requests.length, 1);
 });
 
+test('an OpenMRS exception returned as JSON with HTTP 200 is not a successful deletion', () => {
+    const page = confirmDelete();
+    page.succeed({ message: 'Unable to run getter method', stackTrace: [] });
+    assert.deepEqual(page.messages, ['Check status']);
+    assert.equal(page.location.href, '/form');
+    assert.equal(page.dialogOpen, false);
+});
+
 test('success redirects immediately and prevents a second deletion', () => {
     const page = confirmDelete();
-    page.succeed();
+    page.succeed('<html>Dashboard</html>');
     assert.equal(page.dialogOpen, false);
     assert.equal(page.hidden, true);
     assert.deepEqual(page.messages, ['Deleted']);
