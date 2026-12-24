@@ -19,6 +19,11 @@
         locale:"${ui.getLocale()}"
     };
 
+    window.viewHtmlFormMessages = {
+        deleteSuccessMessage: "${ ui.encodeJavaScript(ui.message("htmlformentryui.deleteHtmlForm.successMessage")) }",
+        deleteErrorMessage: "${ ui.encodeJavaScript(ui.message("htmlformentryui.deleteHtmlForm.errorMessage")) }"
+    };
+
     var breadcrumbs = [
         { icon: "icon-home", link: '/' + OPENMRS_CONTEXT_PATH + '/index.htm' },
         { label: "${ ui.encodeJavaScript(returnLabel) }", link: "${ ui.encodeJavaScript(returnUrl) }" },
