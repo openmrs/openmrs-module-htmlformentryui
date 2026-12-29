@@ -2,6 +2,7 @@
   "name": "${project.artifactId}",
   "version": "${project.version}",
   "scripts": {
+    "test": "node --test \"src/test/js/*.test.js\"",
     "build": "sass src/main/webapp/resources/styles/ -Isrc/main/webapp/resources/styles -Isrc/main/webapp/resources/styles/lib/uicommons-scss -Inode_modules/compass-mixins/lib"
   },
   "dependencies": {
